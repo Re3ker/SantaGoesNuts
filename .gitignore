@@ -1,0 +1,5 @@
+.test/
+konzepte/
+*.zip
+Thumbs.db
+.DS_Store

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#03dcf2">
+<title>Santa Goes Nuts!</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E🎁%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script defer src="art.js"></script>
+<script defer src="boss.js"></script>
+<script defer src="game.js"></script>
+</head>
+<body>
+<main id="stage" data-mode="home">
+<canvas id="world" aria-label="Santa Goes Nuts! Mit Leertaste, Klick oder Tippen beim gelben Pfeil oder Signalton abwerfen. 30 Sekunden Startzeit. Alle fünf Sekunden steigt das Tempo bis zur Höchstgeschwindigkeit. Zehn Treffer in Folge bringen 20 Sekunden extra und fünf Sekunden Rage mit doppelten Punkten. Gegen Krampus mit Pfeiltasten, WASD, Maus oder Ziehen ausweichen. Santa wirft automatisch. P pausiert."></canvas>
+<div id="controls">
+<button id="sound" aria-label="Ton ausschalten" title="Ton (M)">
+<svg viewBox="0 0 32 32"><path d="M3 11H9L16 5V27L9 21H3Z"/><g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linecap="round"><path class="on" d="M21 11Q26 16 21 21M25 6Q34 16 25 26"/><path class="off" d="M21 12L29 20M29 12L21 20"/></g></svg></button>
+<button id="full" aria-label="Vollbild" title="Vollbild (F)">
+<svg viewBox="0 0 32 32"><path class="on" d="M3 13V3H13V7H7V13ZM19 3H29V13H25V7H19ZM29 19V29H19V25H25V19ZM13 29H3V19H7V25H13Z"/><path class="off" d="M13 3V13H3V9H9V3ZM19 3V13H29V9H23V3ZM19 29V19H29V23H23V29ZM13 29V19H3V23H9V29Z"/></svg></button>
+<button id="pause" aria-label="Pause" title="Pause (P)"><svg viewBox="0 0 32 32"><path d="M6 4H13V28H6ZM19 4H26V28H19Z"/></svg></button>
+</div>
+<section id="menu">
+<h1 class="sr">Santa Goes Nuts!</h1>
+<div id="message" aria-live="polite"></div>
+<button id="play" disabled><svg viewBox="0 0 30 32"><path d="M4 3Q4 0 7 2L28 14Q31 16 28 18L7 30Q4 32 4 29Z"/></svg><span>Spiel laden…</span></button>
+<div id="hint">Leertaste oder Klick zum Abwerfen</div>
+</section>
+</main>
+<section id="turn" role="status" aria-live="polite">
+ <svg viewBox="0 0 220 186" aria-hidden="true">
+  <g fill="none" stroke="#1d0c38" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+   <path d="M37 89A76 76 0 0 1 152 30M183 99a76 76 0 0 1-115 57"/>
+   <path d="M143 7L156 32 128 35M77 179L64 154 92 151" fill="#ffe127"/>
+  </g>
+  <g class="phone" stroke="#1d0c38" stroke-linejoin="round">
+   <rect x="76" y="34" width="68" height="118" rx="12" fill="#ff264c" stroke-width="7"/>
+   <rect x="83" y="44" width="54" height="90" rx="5" fill="#fffdf3" stroke-width="4"/>
+   <circle cx="110" cy="142" r="4"/>
+   <path d="M110 62L116 80 134 80 119 92 124 110 110 99 96 110 101 92 86 80 104 80Z" fill="#ffe127" stroke-width="4"/>
+  </g>
+ </svg>
+ <h2>Bitte Gerät drehen!</h2>
+ <p>Santa fliegt nur im Querformat.</p>
+ <button id="rotate" hidden>Querformat versuchen</button>
+</section>
+<audio id="song" preload="auto" src="assets/sleigh-bounce.mp3"></audio>
+</body>
+</html>
