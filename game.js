@@ -4,7 +4,10 @@ const stage=$('stage'),playButton=$('play'),song=$('song'),hint=$('hint');
 let mode='home',clock=0,elapsed=0,dist=0,last=0,score=0,combo=0,hits=0,misses=0,peak=0;
 let houses=[],fx=[],drops=[],serial=0,shake=0,throwAge=Infinity,target=null,step,playerScale,handX,playerY;
 let parcelBag=[],styleBag=[],nextGift=0,lastGift=0,throwStyle='normal';
-const roundTime=30,rageTime=5,timeBonus=20;
+const bossTest=new URLSearchParams(location.search).get('test')==='boss';
+const roundTime=bossTest?2:30,rageTime=5,timeBonus=20;
+const recordKey=bossTest?'nuts.test.best':'nuts.best';
+if(bossTest)canvas.setAttribute('aria-label',canvas.getAttribute('aria-label').replace('30 Sekunden Startzeit','Bosstest mit 2 Sekunden Startzeit'));
 const speedInterval=5,speedSteps=9,baseSpeed=206,speedGain=22;
 const reactionWindow=.35;
 let limit=roundTime,rageUntil=0,laughBuffer,laughSource;
@@ -32,7 +35,7 @@ function prepareThrow(){
  nextGift=takeVariant(parcelBag,presents.map((_,i)=>i),lastGift);
  throwStyle=raging()?'smash':takeVariant(styleBag,['normal','normal','normal','lob','lob','smash'],throwStyle)
 }
-let best=+read('nuts.best')||0,muted=read('nuts.mute')==='true',audio,effects,noise,loaded=false;
+let best=+read(recordKey)||0,muted=read('nuts.mute')==='true',audio,effects,noise,loaded=false;
 let cueOutput,cueVoice,cueSample;
 const fmt=n=>n.toLocaleString('de-DE');
 function read(key){try{return localStorage.getItem(key)}catch{return null}}
@@ -89,6 +92,7 @@ function layout(){
 }
 function soundUI(){
  song.muted=muted;
+ for(const clip of Object.values(battleClips))if(clip.player)clip.player.muted=muted;
  if(effects){
   effects.gain.cancelScheduledValues(audio.currentTime);
   effects.gain.setTargetAtTime(muted?0:1,audio.currentTime,.006);
@@ -100,6 +104,7 @@ function soundUI(){
 function unlock(){
  if(!audio&&window.AudioContext){
   audio=new AudioContext({latencyHint:'interactive'});
+  preloadBattleClips();
   effects=audio.createGain();effects.gain.value=muted?0:1;
   cueOutput=audio.createGain();cueOutput.gain.value=muted?0:1;
   cueOutput.connect(audio.destination);
@@ -282,7 +287,7 @@ function setMode(m){
  playButton.querySelector('span').textContent=m==='pause'?'Weiter':m==='end'?'Nochmal':'Spielen';
  $('message').innerHTML=m==='end'?hits+' Treffer · '+misses+' verfehlt · Kombo ×'+peak+'<br>Rekord '+fmt(best):m==='pause'?'Beim Pfeil oder Signalton abwerfen!':'';
  if(duel&&(m==='end'||m==='pause'))$('message').innerHTML=duelMessage()+(m==='end'?'<br>Rekord '+fmt(best):'');
- hint.textContent=matchMedia('(pointer:coarse)').matches?'Zum Abwerfen tippen':'Leertaste oder Klick zum Abwerfen';
+ hint.textContent=bossTest?'Bosstest · 2 Sekunden · Laser zuerst':touchDevice.matches?'Zum Abwerfen tippen':'Leertaste oder Klick zum Abwerfen';
  document.activeElement?.blur()
 }
 function start(){
@@ -291,11 +296,12 @@ function start(){
  unlock();
  if(mode==='pause'){
   setMode('play');music();
+  if(duel)resumeBattleClips(duel);
   if(duel?.power==='laser')laserCall(laserWarmup-duel.charge+upgrades.laser.duration-duel.powerLeft);
   else if(!duel&&raging())playLaugh(rageTime-rageLeft());
   last=performance.now();return
  }
- if(duel){song.loop=false;song.src='assets/sleigh-bounce.mp3';duel=null}
+ if(duel){stopBattleClips();song.loop=false;song.src='assets/sleigh-bounce.mp3';duel=null}
  clock=elapsed=dist=score=hits=misses=combo=peak=shake=0;throwAge=Infinity;fx=[];drops=[];
  limit=roundTime;rageUntil=0;target=null;
  nextGift=lastGift=0;parcelBag=presents.map((_,i)=>i).slice(1);
@@ -304,11 +310,11 @@ function start(){
  song.currentTime=0;music()
 }
 function pauseGame(){
- if(mode==='play'){song.pause();arrows.clear();laughSource?.stop();callSource?.stop();cueVoice?.stop();setMode('pause')}
+ if(mode==='play'){song.pause();arrows.clear();laughSource?.stop();callSource?.stop();cueVoice?.stop();stopBattleClips();setMode('pause')}
  else if(mode==='pause')start()
 }
 function end(){
- song.pause();best=max(best,score);save('nuts.best',best);setMode('end');
+ song.pause();best=max(best,score);save(recordKey,best);setMode('end');
 }
 function newHouse(x){
  const id=serial++,rng=seeded(id*1371+41);
@@ -415,9 +421,9 @@ function impact(a){
 }
 function update(dt){
  if(mode==='pause'||mode==='end')return;
+ if(duel){runDuel(dt);return}
  clock+=dt;
  if(mode==='home')return;
- if(duel){runDuel(dt);return}
  const prev=elapsed;elapsed=min(limit,elapsed+dt);
  dist=travel(clock);extend();
  if(speedLevel(prev)<speedLevel(elapsed)&&elapsed<limit&&!raging()){

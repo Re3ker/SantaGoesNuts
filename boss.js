@@ -10,6 +10,42 @@ const upgrades={
  triple:{label:'DREIFACHWURF',color:'#bc61ff',duration:7}
 };
 let duel=null;
+// Decode ahead of the fight. Local file previews can play the same clips
+// through media elements when the browser disallows file:// fetches.
+const battleClips={laugh:{level:1},win:{level:.68},loss:{level:.68}};
+function preloadBattleClips(){
+ for(const [name,clip] of Object.entries(battleClips)){
+  clip.url='assets/krampus-'+name+'.mp3';
+  if(location.protocol!=='file:'){
+   fetch(clip.url).then(r=>r.arrayBuffer()).then(data=>audio.decodeAudioData(data))
+    .then(b=>clip.buffer=b).catch(()=>{})
+  }
+ }
+}
+function playClip(name,offset=0){
+ if(!audio||muted)return;
+ const clip=battleClips[name];
+ clip.player?.pause();clip.voice?.stop();
+ if(clip.buffer){
+  if(offset>=clip.buffer.duration)return;
+  const src=audio.createBufferSource(),gain=audio.createGain();
+  src.buffer=clip.buffer;gain.gain.value=clip.level;
+  src.connect(gain);gain.connect(effects);
+  clip.voice=src;src.start(0,offset)
+ }else{
+  const player=clip.player??=new Audio(clip.url);
+  player.muted=false;player.volume=clip.level;player.currentTime=offset;player.play().catch(()=>{})
+ }
+}
+function stopBattleClips(){
+ for(const clip of Object.values(battleClips)){
+  clip.player?.pause();clip.voice?.stop();clip.voice=null
+ }
+}
+function resumeBattleClips(d){
+ if(d.taunt>0)playClip('laugh',1.32-d.taunt);
+ if(d.outcome)playClip(d.outcome,d.outro)
+}
 const arrows=new Set();
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
 const mix=(from,to,u)=>from+(to-from)*u;
@@ -23,8 +59,8 @@ function beginDuel(){
  song.pause();shake=0;arrows.clear();
  duel={time:0,run:0,hp:bossHP,lives:3,base:score,outcome:null,outro:0,inv:0,
   x:.105,y:.54,bx:.808,by:.54,dx:0,dy:0,facing:1,goal:null,shots:[],orbs:[],bits:[],
-  pickup:null,pickupDelay:3.7,bag:[],power:null,powerLeft:0,charge:0,beamTick:0,
-  firing:shotInterval*releaseTime/.46,wave:0,next:1.55,hit:0,cast:0,storm:false,phaseTime:0,count:0};
+  pickup:null,pickupDelay:bossTest?1.1:3.7,bag:bossTest?['laser']:[],power:null,powerLeft:0,charge:0,beamTick:0,
+  firing:shotInterval*releaseTime/.46,wave:0,next:1.55,hit:0,blink:0,taunt:0,cast:0,storm:false,phaseTime:0,count:0};
  setMode('play');
  for(const [i,n] of [880,830.61,698.46,523.25,415.3,349.23,261.63,174.61].entries()){
   tone(n,n,.67,.13,'sine',i*entrance/8);
@@ -45,13 +81,11 @@ function resolveDuel(result){
  if(result==='win'){
   score=d.base*10;
   shatter(d.bx,d.by,yellow,98);shake=1;
-  [349.23,440,523.25,698.46,880,1046.5].forEach((n,i)=>{
-   tone(n,n,1.04,.18,'triangle',i*.102);tone(2*n,2*n,.51,.068,'sine',i*.102)
-  })
+  d.taunt=0;stopBattleClips()
  }else{
-  shatter(d.x,d.y,red,45);
-  [349.23,311.13,261.63,174.61].forEach((n,i)=>tone(n,n,.62,.148,'triangle',i*.19))
+  shatter(d.x,d.y,red,45)
  }
+ playClip(result)
 }
 function shatter(x,y,col,n){
  const bits=duel.bits;
@@ -75,17 +109,18 @@ function releasePickup(d){
  d.pickup={kind,x:d.bx,y,from:y,lane,dir,age:0};
  tone(523,523,.19,.12,'triangle');tone(784,784,.25,.13,'triangle',.095)
 }
-function updatePickup(d,dt){
+function updatePickup(d,dt,realDt=dt){
  // Wind-up is separate from the full five seconds of active beam.
  if(d.charge>0){
-  d.charge=max(0,d.charge-dt);
+  d.charge=max(0,d.charge-realDt);
   if(!d.charge){
    shake=max(shake,.61);
    burstNoise(4800,260,.46,.39);tone(168,55,.49,.33,'triangle')
   }
  }else d.powerLeft=max(0,d.powerLeft-dt);
  if(!d.powerLeft)d.power=null;
- if(d.power==='laser'&&d.powerLeft<3.7&&song.volume<.65)song.volume=.67;
+ const volume=d.power==='laser'&&d.powerLeft>=3.7?.26:d.taunt>0?.34:.67;
+ if(abs(song.volume-volume)>.01)song.volume=volume;
  const p=d.pickup;
  if(!p){
   d.pickupDelay-=dt;
@@ -175,7 +210,8 @@ function runDuel(dt){
  }
 }
 function hitBoss(d,dir,x,y){
- d.hp--;d.hit=.093;d.hitSide=dir;
+ d.hp--;d.hit=.16;d.hitSide=dir;
+ if(!d.blink)d.blink=.32;
  shatter(x,y,yellow,d.power==='laser'?4:9);
  if(d.power!=='laser')tone(174,96,.115,.118,'triangle');
  if(!d.hp){resolveDuel('win');return}
@@ -213,9 +249,14 @@ function fireBeam(d,dt,size){
   if(aligned)hitBoss(d,dir,d.beamEnd,d.y)
  }
 }
-function fightStep(dt){
+function fightStep(realDt){
  const d=duel;
+ // Only world time slows down. Santa's call and his hands stay in sync.
+ const dt=realDt*(d.charge>0?1-.48*smooth((laserWarmup-d.charge)/.32):1);
+ clock+=dt;
  d.time+=dt;
+ d.taunt=max(0,d.taunt-realDt);
+ d.hit=max(0,d.hit-dt);d.blink=max(0,d.blink-dt);
  shake=max(0,shake-dt*3);
  for(const p of d.bits){
   p.age+=dt;p.x+=p.vx*dt/W;p.y+=p.vy*dt/H;p.vy+=dt*520;p.angle+=dt*7
@@ -228,7 +269,7 @@ function fightStep(dt){
  }
  if(d.time<entrance)return;
  if(!d.run)fightTrack('krampus');
- d.run+=dt;d.hit=max(0,d.hit-dt);d.cast=max(0,d.cast-dt);d.inv=max(0,d.inv-dt);
+ d.run+=dt;d.cast=max(0,d.cast-dt);d.inv=max(0,d.inv-dt);
  d.phaseTime+=dt;
  fly(d,dt);
  const bs=bossScale(),ps=sleighScale(),size=min(W/1500,H/900);
@@ -238,7 +279,7 @@ function fightStep(dt){
  if((d.x-d.bx)*d.facing>.018)d.facing*=-1;
  const orbit=d.run*clamp(2*W/H,.73,1);
  d.by=.545+(.065+drift)*(.74*sin(orbit*1.47)+.26*sin(orbit*2.66));
- updatePickup(d,dt);
+ updatePickup(d,dt,realDt);
  d.firing-=dt;d.next-=dt;
  if(d.firing<=0){
   d.firing+=shotInterval;
@@ -289,8 +330,10 @@ function fightStep(dt){
   }
   if(d.inv>0)continue;
   if((dx/(108*ps+rad))**2+(dy/(57*ps+rad))**2>1)continue;
-  o.hp=0;d.lives--;d.inv=1.62;shake=1;boom();shatter(o.x,o.y,red,32);
+  o.hp=0;d.lives--;d.inv=1.62;shake=1;shatter(o.x,o.y,red,32);
+  d.taunt=1.32;playClip('laugh');
   if(!d.lives){resolveDuel('loss');return}
+  boom()
  }
  d.orbs=d.orbs.filter(o=>o.hp>0&&o.x>-.11&&o.x<1.11&&o.t<o.lifetime+1.6)
 }
@@ -438,6 +481,17 @@ function bauble(x,y,r,col,angle,big=false,health=0,flash=0){
  }
  done()
 }
+let hurtSprite;
+function drawHurtFace(d){
+ // Match the source sprite's coordinates, including the moving head transform.
+ local(-641,-467);
+ if(d.blink>.19){
+  path('M531 177 Q533 160 543 156 L565 184 L558 191 Q540 184 532 186 Z','#933ccb',ink,4);
+  path('M578 186 Q596 179 623 163 Q634 184 614 198 Q593 199 578 186Z','#933ccb',ink,4);
+  path('M536 169 L551 179 L535 179 M618 176 L597 188 L618 190',null,ink,6)
+ }
+ done()
+}
 function drawKrampus(d,entry){
  const dying=d.outcome==='win',k=dying?d.outro:0;
  if(k>1.3)return;
@@ -446,7 +500,8 @@ function drawKrampus(d,entry){
  const tilt=spin-(1-entry)*.68;
  const ax=d.bx*W+(1-entry)*W*.59,ay=d.by*H+(1-entry)*H*.08+scale*(k*k*1140-330*k);
  local(ax,ay,k*3.1,scale);
- if(d.hit>0){c.translate(d.hit*118*d.hitSide,0)}
+ const pain=d.hit/.16;
+ if(pain)c.translate(pain*16*d.hitSide,0);
  local(0,124,tilt+.046*cast);
  for(let i=-1;i<2;i++)fire(-70+i*34,320,3.8+.51*i,t*28+i*3,PI+.08*i);
  c.drawImage(krampus,156,673,946,563,-473,-226,946,563);
@@ -464,8 +519,17 @@ function drawKrampus(d,entry){
   }
  }
  done();
- local(30,29+8*sin(t*4)+cast*14,tilt*.46+cast*.094);
+ const chuckle=d.taunt>0?sin(PI*d.taunt/1.32)*sin(d.taunt*24):0;
+ local(30,29+8*sin(t*4)+cast*14+14*chuckle,tilt*.46+cast*.094+.048*chuckle+.048*pain*(d.hitSide||0));
  c.drawImage(krampus,275,0,787,522,-366,-467,787,522);
+ if(d.hit){
+  hurtSprite??=sheet(787,522,()=>{
+   c.drawImage(krampus,275,0,787,522,0,0,787,522);
+   c.globalCompositeOperation='source-in';rect(0,0,787,522,'#ff1826')
+  });
+  c.save();c.globalAlpha=.46*pain;c.drawImage(hurtSprite,-366,-467);c.restore();
+  drawHurtFace(d)
+ }
  const windup=clamp(1-d.next/.48,0,1);
  if(d.next>.01&&!dying){
   const q=.65+.35*windup,big=d.wave%3===2||d.storm&&d.wave%3===1;
@@ -474,7 +538,7 @@ function drawKrampus(d,entry){
   if(windup>.58)word('!',-396,-387,103,yellow,ink,13)
  }
  done();
- if(d.hit>0)spark(-312*d.hitSide,-30,65*d.hit/.093,yellow);
+ if(d.hit>0)spark(-312*d.hitSide,-30,65*pain,yellow);
  if(dying){
   for(let i=0;i<5;i++){
    const u=clamp(k*2.1-.24*i,0,1);
@@ -595,9 +659,17 @@ function drawBattleHUD(d){
  }
  done()
 }
+function battleZoom(d){
+ if(d.power!=='laser')return 1;
+ const focus=d.charge?smooth(1-d.charge/laserWarmup):1-smooth((upgrades.laser.duration-d.powerLeft)/.34);
+ return 1+.14*focus
+}
 function drawDuel(){
  const d=duel,u=d.time/entrance,fade=smooth(u*1.72),entry=smooth((u-.24)*1.62);
  $('controls').classList.toggle('over-sled',mode==='play'&&!d.outcome&&d.x>.67&&d.y<.235);
+ // Zoom around the sled so mouse and touch targets stay under the player.
+ const zoom=battleZoom(d),zx=d.x*W*(1-zoom),zy=d.y*H*(1-zoom);
+ local(zx,zy,0,zoom);
  if(u<1){
   background(dist,clock);
   drawNight(d,fade);
@@ -608,8 +680,9 @@ function drawDuel(){
  const shakeX=shake*rand(-9,9),shakeY=shake*rand(-9,9);
  local(shakeX,shakeY);
  drawKrampus(d,entry);
- done();
+ done();done();
  if(u>=1)drawBattleHUD(d);
+ local(zx,zy,0,zoom);
  local(shakeX,shakeY);
  drawPower(d,min(W/1500,H/900));
  const ps=sleighScale(),f=smooth(u*1.88);
@@ -623,7 +696,7 @@ function drawDuel(){
  flight(0,0,mix(playerScale,ps,f),clock,age,beam,'smash',d.count%6,d.storm,d);
  if(d.inv>0&&!fall)oval(0,0,157*ps,92*ps,'#7cfcff40',white,4);
  done();
- drawRoundObjects(d);done();
+ drawRoundObjects(d);done();done();
  if(u<1){
   hud();
   if(u>.17){
@@ -633,7 +706,7 @@ function drawDuel(){
    word('BOSS-ALARM!',0,5,85,ink,null);done()
   }
  }
- if((u>.33&&d.run<3.6)&&!d.outcome){
+ if(u>.33&&d.run<3.6&&!d.lastDrop&&!d.outcome){
   local(W*.5,H*.861,-.033,min(W/970,H/830));
   c.globalAlpha=clamp(3.6-d.run,0,1);
   word(matchMedia('(pointer:coarse)').matches?'Zum Ausweichen ziehen!':'Pfeiltasten / WASD / Maus',0,0,46);
