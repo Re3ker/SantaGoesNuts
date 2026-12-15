@@ -33,8 +33,16 @@
 <main id="stage" data-mode="home">
 <canvas id="world" aria-label="Santa Goes Nuts! Mit Leertaste, Klick oder Tippen beim gelben Pfeil oder Signalton abwerfen. 30 Sekunden Startzeit. Alle fünf Sekunden steigt das Tempo bis zur Höchstgeschwindigkeit. Zehn Treffer in Folge bringen 20 Sekunden extra und fünf Sekunden Rage mit doppelten Punkten. Im Bosskampf mit Pfeiltasten, WASD, Maus oder Ziehen frei fliegen. Santa zielt automatisch nach links oder rechts. Sammle die Sechsecke mit dem Schlitten für volle Herzen, Laser, Schutzschild oder Dreifachwurf. P pausiert."></canvas>
 <div id="controls">
+<div id="audioControls">
+<button id="volumeToggle" aria-label="Lautstärke" title="Lautstärke" aria-expanded="false" aria-controls="volumePanel">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M4 8L12 16L20 8"/></svg></button>
+<div id="volumePanel">
+<input id="volume" type="range" min="0" max="100" value="100" aria-label="Gesamtlautstärke">
+<span id="volumeValue" aria-hidden="true">100%</span>
+</div>
 <button id="sound" aria-label="Ton ausschalten" title="Ton (M)">
 <svg viewBox="0 0 32 32"><path d="M3 11H9L16 5V27L9 21H3Z"/><g fill="none" stroke="currentColor" stroke-width="3.3" stroke-linecap="round"><path class="on" d="M21 11Q26 16 21 21M25 6Q34 16 25 26"/><path class="off" d="M21 12L29 20M29 12L21 20"/></g></svg></button>
+</div>
 <button id="full" aria-label="Vollbild" title="Vollbild (F)">
 <svg viewBox="0 0 32 32"><path class="on" d="M3 13V3H13V7H7V13ZM19 3H29V13H25V7H19ZM29 19V29H19V25H25V19ZM13 29H3V19H7V25H13Z"/><path class="off" d="M13 3V13H3V9H9V3ZM19 3V13H29V9H23V3ZM19 29V19H29V23H23V29ZM13 29V19H3V23H9V29Z"/></svg></button>
 <button id="pause" aria-label="Pause" title="Pause (P)"><svg viewBox="0 0 32 32"><path d="M6 4H13V28H6ZM19 4H26V28H19Z"/></svg></button>

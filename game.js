@@ -36,7 +36,10 @@ function prepareThrow(){
  throwStyle=raging()?'smash':takeVariant(styleBag,['normal','normal','normal','lob','lob','smash'],throwStyle)
 }
 let best=+read(recordKey)||0,muted=read('nuts.mute')==='true',audio,effects,noise,loaded=false;
-let cueOutput,cueVoice,cueSample;
+let cueOutput,cueVoice,cueSample,masterGain,musicGain;
+const volumeSlider=$('volume'),volumeToggle=$('volumeToggle');
+let volume=clamp(Math.round(+read('nuts.volume'))||100,1,100);
+const mediaLevels=new Map([[song,.67]]);
 const fmt=n=>n.toLocaleString('de-DE');
 function read(key){try{return localStorage.getItem(key)}catch{return null}}
 function save(key,v){try{localStorage.setItem(key,v)}catch{}}
@@ -81,8 +84,10 @@ function resize(){
  layout()
 }
 function uiSize(){return min(W/1410,H/905)}
+let controlsLeft;
 function layout(){
  if(portrait())return;
+ if(mode==='play')controlsLeft=$('controls').getBoundingClientRect().left/unit;
  const home=mode==='home';
  let size=home?(small?min(1.08,W/890,H/1240):uiSize()):min(W/880,H/880);
  const x=home&&!small?W*.724:W*.5;
@@ -90,14 +95,21 @@ function layout(){
  stage.style.setProperty('--size',(size*56*unit)+'px');
  stage.style.setProperty('--x',x*unit+'px');stage.style.setProperty('--y',y*unit+'px')
 }
+// Keep the mix (including voice ducking) independent of the user's volume.
+function setMediaLevel(player,level){
+ mediaLevels.set(player,level);
+ player.muted=muted;
+ if(player===song&&musicGain)musicGain.gain.value=level;
+ else player.volume=level*volume/100
+}
 function soundUI(){
- song.muted=muted;
- for(const clip of Object.values(battleClips))if(clip.player)clip.player.muted=muted;
- if(effects){
-  effects.gain.cancelScheduledValues(audio.currentTime);
-  effects.gain.setTargetAtTime(muted?0:1,audio.currentTime,.006);
-  cueOutput.gain.setTargetAtTime(muted?0:1,audio.currentTime,.004)
- }
+ const value=muted?0:volume;
+ for(const [player,level] of mediaLevels)setMediaLevel(player,level);
+ if(masterGain)masterGain.gain.setTargetAtTime(value/100,audio.currentTime,.006);
+ volumeSlider.value=value;
+ volumeSlider.style.setProperty('--level',value+'%');
+ volumeSlider.setAttribute('aria-valuetext',value+' Prozent');
+ $('volumeValue').textContent=value+'%';
  $('sound').classList.toggle('toggled',muted);
  $('sound').setAttribute('aria-label',muted?'Ton einschalten':'Ton ausschalten')
 }
@@ -105,13 +117,20 @@ function unlock(){
  if(!audio&&window.AudioContext){
   audio=new AudioContext({latencyHint:'interactive'});
   preloadBattleClips();
-  effects=audio.createGain();effects.gain.value=muted?0:1;
-  cueOutput=audio.createGain();cueOutput.gain.value=muted?0:1;
-  cueOutput.connect(audio.destination);
+  masterGain=audio.createGain();masterGain.gain.value=muted?0:volume/100;
+  masterGain.connect(audio.destination);
+  effects=audio.createGain();
+  cueOutput=audio.createGain();
+  cueOutput.connect(masterGain);
+  // Some mobile browsers ignore HTMLMediaElement.volume.
+  if(song.volume===1&&audio.createMediaElementSource&&location.protocol!=='file:'){
+   musicGain=audio.createGain();musicGain.gain.value=mediaLevels.get(song);
+   audio.createMediaElementSource(song).connect(musicGain);musicGain.connect(masterGain)
+  }
   const limiter=audio.createDynamicsCompressor();
   limiter.threshold.value=-9;limiter.knee.value=5;limiter.ratio.value=8;
   limiter.attack.value=.002;limiter.release.value=.086;
-  effects.connect(limiter);limiter.connect(audio.destination);
+  effects.connect(limiter);limiter.connect(masterGain);
   noise=audio.createBuffer(1,audio.sampleRate,audio.sampleRate);
   const samples=noise.getChannelData(0);
   for(let i=0;i<samples.length;i++)samples[i]=rand(-1,1)
@@ -123,7 +142,7 @@ function music(){
   if(duel.run&&!duel.outcome)song.play().catch(()=>{});
   return
  }
- song.volume=.67;
+ setMediaLevel(song,.67);
  // Track length is independent of the round timer and Rage bonuses.
  const trackLength=Number.isFinite(song.duration)?song.duration:60;
  const position=elapsed<trackLength?elapsed:15+(elapsed-trackLength)%(trackLength-15);
@@ -261,6 +280,7 @@ function boom(){
  }
 }
 function setMode(m){
+ closeVolume();
  dirty=true;mode=m;stage.dataset.mode=m;layout();
  playButton.querySelector('span').textContent=m==='pause'?'Weiter':m==='end'?'Nochmal':'Spielen';
  $('message').innerHTML=m==='end'?hits+' Treffer · '+misses+' verfehlt · Kombo ×'+peak+'<br>Rekord '+fmt(best):m==='pause'?'Beim Pfeil oder Signalton abwerfen!':'';
@@ -629,11 +649,36 @@ function frame(now){
 }
 let dirty=true;
 function action(){if(mode==='play')drop();else if(mode!=='finish')start()}
+function changeVolume(value){
+ unlock();
+ muted=value===0;
+ if(!muted){volume=value;save('nuts.volume',volume)}
+ save('nuts.mute',muted);soundUI();
+ if(!muted&&mode==='play'&&song.paused)music()
+}
 function toggleSound(){
- unlock();muted=!muted;save('nuts.mute',muted);soundUI();
- if(!muted&&mode==='play')music();
+ changeVolume(muted?volume:0);
  if(!muted)tone(760,960,.16,.12)
 }
+volumeSlider.oninput=()=>changeVolume(volumeSlider.valueAsNumber);
+volumeSlider.onchange=()=>{if(mode!=='play')tone(760,960,.16,.12)};
+volumeToggle.onclick=()=>{
+ const open=volumeToggle.getAttribute('aria-expanded')!=='true';
+ volumeToggle.setAttribute('aria-expanded',open);
+ if(open)volumeSlider.focus({preventScroll:true})
+};
+function closeVolume(){volumeToggle.setAttribute('aria-expanded','false')}
+document.addEventListener('pointerdown',e=>{if(!$('audioControls').contains(e.target))closeVolume()});
+$('audioControls').addEventListener('focusout',e=>{
+ if(e.relatedTarget&&!$('audioControls').contains(e.relatedTarget))closeVolume()
+});
+$('audioControls').addEventListener('keydown',e=>{
+ if(e.code==='Escape'){
+  closeVolume();e.target.blur();e.stopPropagation()
+ }else if(e.target===volumeSlider&&(e.code.startsWith('Arrow')||e.code==='Space'||e.code==='Enter')){
+  e.stopPropagation()
+ }
+});
 function fullscreen(){
  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
  else landscapeFullscreen()
@@ -653,7 +698,7 @@ canvas.addEventListener('pointerdown',e=>{if(e.isPrimary&&e.button===0)drop()});
 document.addEventListener('keydown',e=>{
  if(portrait()||e.ctrlKey||e.altKey||e.metaKey)return;
  if(e.code==='Space'||e.code==='Enter'){
-  if(e.target.matches?.('button:focus-visible')&&e.code==='Enter')return;
+  if(e.target.matches?.('button:focus-visible'))return;
   e.preventDefault();if(!e.repeat)action()
  }else if(!e.repeat){
  if(e.code==='KeyP'||(e.code==='Escape'&&mode==='play'))pauseGame();

@@ -46,7 +46,7 @@ function playBossHit(beam){
   const pool=clip.pool??=[clip.player??new Audio(clip.url)];
   if(pool.length<3&&!pool.some(p=>p.paused))pool.push(new Audio(clip.url));
   const player=pool.find(p=>p.paused)||pool[0];
-  player.volume=level;player.currentTime=0;player.play().catch(()=>{})
+  setMediaLevel(player,level);player.currentTime=0;player.play().catch(()=>{})
  }
 }
 function playClip(name,offset=0){
@@ -61,7 +61,7 @@ function playClip(name,offset=0){
   clip.voice=src;src.start(0,offset)
  }else{
   const player=clip.player??=new Audio(clip.url);
-  player.muted=false;player.volume=clip.level;player.currentTime=offset;player.play().catch(()=>{})
+  setMediaLevel(player,clip.level);player.currentTime=offset;player.play().catch(()=>{})
  }
 }
 function stopClip(clip){
@@ -78,11 +78,11 @@ function mixBattleVoices(d){
  // Let the last syllable cut through even when a bauble hits mid-charge.
  const duck=d.power==='laser'?smooth((battleClips.laser.duration+.16-laserAge(d))/.24):0;
  const volume=mix(d.taunt>0?.34:.67,.26,duck);
- if(abs(song.volume-volume)>.01)song.volume=volume;
+ if(abs(mediaLevels.get(song)-volume)>.01)setMediaLevel(song,volume);
  const laugh=battleClips.laugh,level=mix(1,.21,duck);
  if(abs(laugh.level-level)>.01){
   laugh.level=level;
-  if(laugh.player)laugh.player.volume=level;
+  if(laugh.player)setMediaLevel(laugh.player,level);
   if(laugh.gain)laugh.gain.setTargetAtTime(level,audio.currentTime,.009)
  }
 }
@@ -97,7 +97,7 @@ const mix=(from,to,u)=>from+(to-from)*u;
 function bossScale(){return min(W/(small?2390:2580),H/1860)}
 function sleighScale(){return min(W/(small?1950:2180),H/1160)}
 function fightTrack(file){
- song.loop=true;song.src='assets/'+file+'.mp3';song.volume=.67;
+ song.loop=true;song.src='assets/'+file+'.mp3';setMediaLevel(song,.67);
  song.play().catch(()=>{})
 }
 function beginDuel(){
@@ -692,8 +692,9 @@ function drawBattleHUD(d){
  }
  poly([-106,108,115,106,96,123,111,135,-99,149,-88,131],yellow,ink,4);
  word('SIEG ×10',0,128,35,ink,null);done();
- const bw=(tight?.58:.45)*W;
- local(W*(tight?.617:.51),tight?max(178*s,81/unit):69*s);
+ const left=(tight?.327:.285)*W;
+ const bw=tight?.58*W:min(.45*W,controlsLeft-left-10/unit);
+ local(left+bw/2,tight?max(178*s,81/unit):69*s);
  rect(-bw/2,-25*s,bw,52*s,ink,white,5*s,26*s);
  const bar=bw-54*s,length=bar*d.hp/bossHP;
  if(length)rect(-bw/2+46*s,-17*s,length,36*s,grad(-17*s,'#ff4875','#d50533',36*s),null,0,13*s);
