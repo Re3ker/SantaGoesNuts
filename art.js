@@ -344,21 +344,89 @@ function throwingArm(t,age,preview,style,held){
  }
 }
 const santaMask=new Path2D('M304 0 H1010 V165 L982 183 Q962 188 954 209 Q958 262 900 289 L879 295 L995 298 L1090 401 V486 H304Z');
+const passengerMask=new Path2D('M336 288 Q363 203 453 205 Q531 206 618 252 L625 223 L628 214 L627 188 L595 171 L580 146 L622 158 L642 119 L624 98 L539 100 V0 H1010 V165 L982 183 Q962 188 954 209 Q958 262 900 289 L879 295 L995 298 L1090 401 V486 H336Z');
+const deerHead=new Path2D('M676 538 H1126 V841 H950 L930 880 L861 868 L820 820 L845 784 L865 772 L873 725 H791 V668 H676Z');
+function cheerDeer(x,y,phase,scale){
+ const bounce=sin(phase);
+ local(x,y-abs(bounce)*7,.074*bounce,scale);
+ oval(0,39,26,34,'#d97338',ink,4);oval(2,38,19,29,'#ffe2ac');
+ // Raise both forelegs at the shoulders, with a second hinge at each hoof.
+ for(const side of [-1,1]){
+  const wave=sin(phase*1.52+side*.83);
+  const ex=side*(39+6*wave),ey=11-wave*9;
+  const hx=ex+side*(7+12*wave),hy=ey-32+7*cos(phase*1.52+side);
+  const arm=[side*16,31,ex,ey,hx,hy];
+  poly(arm,null,ink,15);poly(arm,null,'#ffb853',9);
+  local(hx,hy,side*(.21+.53*wave));
+  path('M-7 4 Q-14 -7 -8 -17 L0 -14 L8 -17 Q13 -5 7 4Z','#62263f',ink,3);
+  poly([-5,-10,-4,-5],null,'#ffa69a',2);done()
+ }
+ local(0,0,-.105+.14*sin(phase+.3),.194);
+ c.translate(-928,-722);c.clip(deerHead);
+ c.drawImage(team,674,538,452,354,674,538,452,354);
+ done();done()
+}
+function passengers(t,boarding){
+ local(0,0);
+ path('M-204 -3 Q-135 15 -65 -8 L-79 51 Q-170 77 -194 43Z','#950c38',ink,6);
+ poly([-174,47,-150,78,-67,78],null,ink,12);
+ poly([-174,47,-150,78,-67,78],null,yellow,6);
+ for(let i=0;i<2;i++){
+  const u=smooth((boarding*1.5-i*.45-.64)/.36);
+  if(u>0){
+   local(-165+i*72,-54-i*7-34*sin(PI*u),0,u);
+   cheerDeer(0,0,t*8.6+i*2.7,i?.94:1);done()
+  }
+ }
+ path('M-207 -10 Q-130 -6 -82 7 L-85 58 Q-188 64 -196 30Z','#dc1036',ink,5);
+ path('M-204 -7 Q-139 -5 -89 8',null,ink,15);
+ path('M-204 -7 Q-139 -5 -89 8',null,yellow,8);
+ spark(-170,23,14,yellow);done()
+}
+function laserPose(t,d){
+ const u=1-d.charge/laserWarmup,push=smooth((u-.83)/.17);
+ const x=117-20*u+69*push,y=29-29*push+2*sin(36*t);
+ const radius=9+23*u+3*sin(32*t);
+ for(const side of [-1,1]){
+  const hx=x-15,hy=y+side*(radius*.78+7);
+  const arm=[side<0?68:14,side<0?0:17,hx-(side<0?12:42),hy+side*(12-9*push),hx-6,hy];
+  poly(arm,null,ink,36);poly(arm,null,'#c80632',28);
+  poly(arm.map((v,i)=>i%2?v-5:v),null,red,16);
+  local(hx,hy,-side*.38,1,side);
+  rect(-25,-15,14,30,white,ink,3,6);
+  path('M-11 -10 Q2 -19 11 -9 L26 -7 Q33 -4 27 3 L12 8 Q-1 16 -12 9Z',red,ink,4);
+  poly([3,5,21,0],null,'#990f33',3);done()
+ }
+ local(x,y,t*6);
+ const halo=c.createRadialGradient(0,0,0,0,0,radius*2.7);
+ halo.addColorStop(0,'#ffffff');halo.addColorStop(.4,'#10edffcf');halo.addColorStop(1,'#297cff00');
+ oval(0,0,radius*2.7,radius*2.7,halo);
+ for(let i=0;i<10;i++){
+  c.rotate(PI/5);
+  const r=radius+((i*.37+t*2)%1)*61;
+  poly([r,0,r+17,3,r+25,-1],i%2?white:'#5effff')
+ }
+ oval(0,0,radius*1.35,radius*.92,null,'#a8feff',4);
+ oval(0,0,radius,radius,white,'#00dcff',5);spark(0,0,radius*1.7);done()
+}
 function sleighPose(t,age,style){
  const swing=age<.34?sin(PI*clamp((age-.06)/.28,0,1)):0;
  const recoil=style==='smash'?2.8:style==='lob'?-.9:1;
  return {lift:-swing*4*recoil,tilt:.027*sin(t*3)-.045*swing*recoil}
 }
-function santa(t,age,preview,style='normal',held=0,rage=false){
+function santa(t,age,preview,style='normal',held=0,rage=false,crew=null){
  const {lift,tilt}=sleighPose(t,age,style);
- local(0,lift,tilt);
+ const beam=crew?.power==='laser';
+ const wind=beam?smooth((laserWarmup-crew.charge)/.84)*smooth(crew.charge/.18):0;
+ local(-wind*16,lift,tilt-.14*wind);
+ if(crew)passengers(t,crew.time);
  if(rage){
   for(let i=0;i<5;i++)fire(-88-i*14,71+i%2*4,2+i*.47,t*28+i,-PI/2);
  }
- const hand=throwingArm(t,age,preview,style,held);
+ const hand=beam?()=>laserPose(t,crew):throwingArm(t,age,preview,style,held);
  // Keep the original sled and torso perfectly registered across key poses.
  local(-160,-84,0,320/926,168/486);
- c.translate(-304,0);c.clip(santaMask);
+ c.translate(-304,0);c.clip(crew?passengerMask:santaMask);
  c.drawImage(team,304,0,926,486,304,0,926,486);
  done();hand();
  if(rage){
@@ -378,7 +446,7 @@ function santa(t,age,preview,style='normal',held=0,rage=false){
   }
  }
 }
-function flight(x,y,s,t,age,preview=false,style='normal',held=0,rage=false){
+function flight(x,y,s,t,age,preview=false,style='normal',held=0,rage=false,crew=null){
  local(x,y,0,s);
  const a=t*7.9;
  for(let i=0;i<34;i++){
@@ -390,6 +458,14 @@ function flight(x,y,s,t,age,preview=false,style='normal',held=0,rage=false){
  for(let i=0;i<5;i++){
  const u=(i*.2+t*1.2)%1;
  oval(-115-205*u,61+sin(i*11)*11+u*18,23*u,19*u,'#ffffffcd')
+ }
+ if(crew){
+  for(let i=0;i<2;i++){
+   const u=smooth(crew.time*1.5-i*.45);
+   if(u<1)reindeer(mix(267+i*173,-130+i*76,u),-14-169*sin(u*PI)-41*u,a-i,182*(1-u),false)
+  }
+  local(24,0,0,.91);
+  santa(t,age,preview,style,held,rage,crew);done();done();return
  }
  const h1=sin(a)*10-8,h2=sin(a-.86)*10-14;
  for(const dy of [0,9]){

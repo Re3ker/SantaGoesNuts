@@ -2,9 +2,10 @@
 const krampus=new Image();
 krampus.src='assets/krampus.png';
 const bossHP=444,entrance=8*60/140,shotInterval=30/140;
+const laserWarmup=1.05;
 const upgrades={
  heal:{label:'VOLLE HERZEN!',color:'#ff3158',duration:1.35},
- laser:{label:'LASER',color:'#ff7626',duration:5},
+ laser:{label:'LASER',color:'#0088fe',duration:5},
  shield:{label:'SCHUTZSCHILD',color:'#04dfff',duration:6},
  triple:{label:'DREIFACHWURF',color:'#bc61ff',duration:7}
 };
@@ -22,7 +23,7 @@ function beginDuel(){
  song.pause();shake=0;arrows.clear();
  duel={time:0,run:0,hp:bossHP,lives:3,base:score,outcome:null,outro:0,inv:0,
   x:.105,y:.54,bx:.808,by:.54,dx:0,dy:0,facing:1,goal:null,shots:[],orbs:[],bits:[],
-  pickup:null,pickupDelay:3.7,bag:[],power:null,powerLeft:0,beamTick:0,
+  pickup:null,pickupDelay:3.7,bag:[],power:null,powerLeft:0,charge:0,beamTick:0,
   firing:shotInterval*releaseTime/.46,wave:0,next:1.55,hit:0,cast:0,storm:false,phaseTime:0,count:0};
  setMode('play');
  for(const [i,n] of [880,830.61,698.46,523.25,415.3,349.23,261.63,174.61].entries()){
@@ -39,6 +40,7 @@ function duelMessage(){
 function resolveDuel(result){
  const d=duel;
  if(d.outcome)return;
+ callSource?.stop();d.charge=0;
  d.outcome=result;d.shots.length=d.orbs.length=0;d.power=d.pickup=null;song.pause();arrows.clear();
  if(result==='win'){
   score=d.base*10;
@@ -74,8 +76,16 @@ function releasePickup(d){
  tone(523,523,.19,.12,'triangle');tone(784,784,.25,.13,'triangle',.095)
 }
 function updatePickup(d,dt){
- d.powerLeft=max(0,d.powerLeft-dt);
+ // Wind-up is separate from the full five seconds of active beam.
+ if(d.charge>0){
+  d.charge=max(0,d.charge-dt);
+  if(!d.charge){
+   shake=max(shake,.61);
+   burstNoise(4800,260,.46,.39);tone(168,55,.49,.33,'triangle')
+  }
+ }else d.powerLeft=max(0,d.powerLeft-dt);
  if(!d.powerLeft)d.power=null;
+ if(d.power==='laser'&&d.powerLeft<3.7&&song.volume<.65)song.volume=.67;
  const p=d.pickup;
  if(!p){
   d.pickupDelay-=dt;
@@ -91,7 +101,9 @@ function updatePickup(d,dt){
   d.power=p.kind;d.powerLeft=upgrades[p.kind].duration;d.beamTick=0;
   if(p.kind==='heal')d.lives=3;
   shatter(p.x,p.y,upgrades[p.kind].color,22);
-  [523,659,784,1047].forEach((f,i)=>tone(f,f,.23,.14,'triangle',i*.053));
+  if(p.kind==='laser'){
+   d.charge=laserWarmup;song.volume=.26;laserCall();
+  }else [523,659,784,1047].forEach((f,i)=>tone(f,f,.23,.14,'triangle',i*.053));
   d.pickup=null;d.pickupDelay=rand(7.5,9.5)
  }else if(p.x<-.06||p.x>1.06){
   d.pickup=null;d.pickupDelay=rand(3.6,5.4)
@@ -245,15 +257,15 @@ function fightStep(dt){
   // Continue along the tangent beyond the locked target, even on vertical shots.
   o.y=mix(o.from,o.goal,u)+o.curve*4*min(u,1)*(1-u)
  }
- if(d.power==='laser'){
+ if(d.power==='laser'&&!d.charge){
   fireBeam(d,dt,size);
   if(d.outcome)return
  }
  for(const g of d.shots){
   g.t+=dt;g.x+=dt*.86*g.dir;
-  // Santa throws just over the antlers. Aim and collision use the same path.
+  // The sleigh is clear in front now, so use a shallow throwing arc.
   const u=min(1,g.t*.86*W/(456*ps));
-  g.y=g.line+g.spread*.111*smooth(g.t/.38)-(min(124,g.line*H/ps-32)*sin(PI*u)-22*(1-u))*ps/H;
+  g.y=g.line+g.spread*.111*smooth(g.t/.38)-(42*sin(PI*u)-22*(1-u))*ps/H;
   for(const o of d.orbs){
    if(o.hp<=0||Math.hypot((o.x-g.x)*W,(o.y-g.y)*H)>(o.big?65:41)*size)continue;
    o.hp--;o.flash=.088;g.spent=true;
@@ -506,14 +518,18 @@ function drawPickup(d,size){
  }
 }
 function drawPower(d,size){
- if(d.power==='laser'){
+ if(d.power==='laser'&&!d.charge){
   const x=d.x*W,y=d.y*H,end=d.beamEnd*W;
-  const start=x+d.facing*min(abs(end-x),130*sleighScale());
+  const start=x+d.facing*min(abs(end-x),170*sleighScale());
   const pulse=sin(d.time*36);
-  for(const [w,color] of [[48,'#ff440052'],[29,'#fd3100'],[18,yellow],[8,white]]){
+  for(const [w,color] of [[86,'#1658ff70'],[58,'#00baff88'],[39,'#02deff'],[24,white]]){
    poly([start,y,end,y],null,color,(w+pulse*3)*size)
   }
-  spark(start,y,26*size,yellow);spark(end,y,(39+5*pulse)*size)
+  for(let i=0;i<7;i++){
+   const u=(i/7+d.time*1.67)%1;
+   oval(mix(start,end,u),y,(7+u*5)*size,(18+u*24)*size,null,'#c7ffffbd',3*size)
+  }
+  spark(start,y,34*size,'#a4ffff');spark(end,y,(56+7*pulse)*size)
  }
  if(d.power==='shield'){
   const r=172*sleighScale();
@@ -573,8 +589,8 @@ function drawBattleHUD(d){
   const power=upgrades[d.power],timed=d.power!=='heal';
   local(0,67*s,0,s);
   rect(-149,-26,298,58,ink,white,3,20);
-  if(timed)rect(-119,18,238*d.powerLeft/power.duration,7,power.color,null,0,3);
-  word(power.label+(timed?'  '+Math.ceil(d.powerLeft)+' s':''),9,timed?-3:4,36,white,null,0,225);
+  if(timed)rect(-119,18,238*(d.charge?1-d.charge/laserWarmup:d.powerLeft/power.duration),7,power.color,null,0,3);
+  word(d.charge?'AUFLADEN':power.label+(timed?'  '+Math.ceil(d.powerLeft)+' s':''),9,timed?-3:4,36,white,null,0,225);
   powerBadge(d.power,-141,1,.61,d.time);done()
  }
  done()
@@ -600,11 +616,11 @@ function drawDuel(){
  const px=mix(handX-143*playerScale,d.x*W,f);
  const py=mix(playerY+bob(),d.y*H,f);
  const fall=d.outcome==='loss'?d.outro:0;
- local(px,py+H*fall*fall*.58,clamp(d.dy*.094,-.12,.12)*d.facing+fall*.68,d.facing,1);
+ local(px,py+H*fall*fall*.58,(d.power==='laser'?0:clamp(d.dy*.094,-.12,.12)*d.facing)+fall*.68,d.facing,1);
  if(d.inv>0&&!fall)c.globalAlpha=.68+.28*cos(clock*23);
  const beam=d.power==='laser';
- const age=beam?releaseTime:d.run?d.run%shotInterval*.46/shotInterval:Infinity;
- flight(0,0,mix(playerScale,ps,f),clock,age,beam,'smash',d.count%6,d.storm);
+ const age=beam?Infinity:d.run?d.run%shotInterval*.46/shotInterval:Infinity;
+ flight(0,0,mix(playerScale,ps,f),clock,age,beam,'smash',d.count%6,d.storm,d);
  if(d.inv>0&&!fall)oval(0,0,157*ps,92*ps,'#7cfcff40',white,4);
  done();
  drawRoundObjects(d);done();
