@@ -1,7 +1,13 @@
 'use strict';
 const krampus=new Image();
 krampus.src='assets/krampus.png';
-const bossHP=148,entrance=8*60/140,shotInterval=30/140;
+const bossHP=444,entrance=8*60/140,shotInterval=30/140;
+const upgrades={
+ heal:{label:'VOLLE HERZEN!',color:'#ff3158',duration:1.35},
+ laser:{label:'LASER',color:'#ff7626',duration:5},
+ shield:{label:'SCHUTZSCHILD',color:'#04dfff',duration:6},
+ triple:{label:'DREIFACHWURF',color:'#bc61ff',duration:7}
+};
 let duel=null;
 const arrows=new Set();
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
@@ -15,7 +21,8 @@ function fightTrack(file){
 function beginDuel(){
  song.pause();shake=0;arrows.clear();
  duel={time:0,run:0,hp:bossHP,lives:3,base:score,outcome:null,outro:0,inv:0,
-  x:.105,y:.54,bx:.808,by:.54,dx:0,dy:0,goal:null,shots:[],orbs:[],bits:[],
+  x:.105,y:.54,bx:.808,by:.54,dx:0,dy:0,facing:1,goal:null,shots:[],orbs:[],bits:[],
+  pickup:null,pickupDelay:3.7,bag:[],power:null,powerLeft:0,beamTick:0,
   firing:shotInterval*releaseTime/.46,wave:0,next:1.55,hit:0,cast:0,storm:false,phaseTime:0,count:0};
  setMode('play');
  for(const [i,n] of [880,830.61,698.46,523.25,415.3,349.23,261.63,174.61].entries()){
@@ -25,14 +32,14 @@ function beginDuel(){
  burstNoise(3600,110,1.3,.49)
 }
 function duelMessage(){
- if(mode==='pause')return 'Ausweichen mit Pfeiltasten, WASD oder Ziehen<br>Santa wirft automatisch';
+ if(mode==='pause')return (touchDevice.matches?'Zum Ausweichen ziehen':'Ausweichen mit Pfeiltasten, WASD oder Maus')+'<br>Santa wirft automatisch<br>Power-ups mit dem Schlitten einsammeln!';
  const d=duel;
  return d.outcome==='win'?'Krampus besiegt!<br>'+fmt(d.base)+' × 10 = '+fmt(score)+' Punkte':'Krampus entwischt!<br>'+fmt(score)+' Punkte gerettet'
 }
 function resolveDuel(result){
  const d=duel;
  if(d.outcome)return;
- d.outcome=result;d.shots.length=d.orbs.length=0;song.pause();arrows.clear();
+ d.outcome=result;d.shots.length=d.orbs.length=0;d.power=d.pickup=null;song.pause();arrows.clear();
  if(result==='win'){
   score=d.base*10;
   shatter(d.bx,d.by,yellow,98);shake=1;
@@ -52,27 +59,72 @@ function shatter(x,y,col,n){
    age:0,max:rand(.16,.54),r:rand(3,10),angle:a})
  }
 }
+function releasePickup(d){
+ // Draw a shuffled set of four. Save healing for a wound when possible.
+ if(!d.bag.length)d.bag=Object.keys(upgrades);
+ let choices=d.bag.filter(k=>k!==d.lastDrop&&(k!=='heal'||d.lives<3));
+ if(!choices.length)choices=d.bag;
+ const kind=choices[Math.floor(Math.random()*choices.length)];
+ d.bag.splice(d.bag.indexOf(kind),1);d.lastDrop=kind;
+ // Pick a lane away from the sled at launch. Never home in after release.
+ const side=d.by>d.y?1:-1,dir=d.x>d.bx?1:-1;
+ const y=d.by+side*.16;
+ const lane=side>0?rand(max(.57,d.y+.19),.92):rand(.08,min(.43,d.y-.19));
+ d.pickup={kind,x:d.bx,y,from:y,lane,dir,age:0};
+ tone(523,523,.19,.12,'triangle');tone(784,784,.25,.13,'triangle',.095)
+}
+function updatePickup(d,dt){
+ d.powerLeft=max(0,d.powerLeft-dt);
+ if(!d.powerLeft)d.power=null;
+ const p=d.pickup;
+ if(!p){
+  d.pickupDelay-=dt;
+  if(d.pickupDelay<=0)releasePickup(d);
+  return
+ }
+ p.age+=dt;
+ p.x+=dt*(p.dir>0?.096:-.211);
+ p.y=mix(p.from,p.lane,smooth(p.age/1.48))+.026*sin(p.age*4.4);
+ const size=min(W/1500,H/900),ps=sleighScale();
+ const dx=(p.x-d.x)*W,dy=(p.y-d.y)*H;
+ if((dx/(112*ps+41*size))**2+(dy/(66*ps+41*size))**2<=1){
+  d.power=p.kind;d.powerLeft=upgrades[p.kind].duration;d.beamTick=0;
+  if(p.kind==='heal')d.lives=3;
+  shatter(p.x,p.y,upgrades[p.kind].color,22);
+  [523,659,784,1047].forEach((f,i)=>tone(f,f,.23,.14,'triangle',i*.053));
+  d.pickup=null;d.pickupDelay=rand(7.5,9.5)
+ }else if(p.x<-.06||p.x>1.06){
+  d.pickup=null;d.pickupDelay=rand(3.6,5.4)
+ }
+}
 function fireVolley(){
  const d=duel,k=d.wave++,big=k%3===2||d.storm&&k%3===1;
  const startX=d.bx-310*bossScale()/W,startY=d.by-285*bossScale()/H;
  const speed=big?.223:d.storm?.38:.31;
- const lifetime=(startX-d.x)/speed;
- const aimY=clamp(d.y,.19,.92);
+ const gap=startX-d.x;
  // Lock each volley to Santa's position at launch. No tracking after release.
  const pattern=big?[0]:k%3===0?[-.155,0,.155]:[-.085,.085];
  for(const offset of pattern){
-  const goal=clamp(aimY+offset,.12,.98);
-  d.orbs.push({x:startX,y:startY,from:startY,goal,speed,lifetime,t:0,
-   curve:(k%2?1:-1)*(big?.056:.113),big,hp:big?3:1,flash:0,col:big?'#a527f4':offset>0?'#abef10':'#ff158e'})
+  const goal=clamp(d.y+offset,.02,.98);
+  // Santa can be directly above the throwing hand, or on its right.
+  const lifetime=max(abs(gap)/speed,abs(goal-startY)/.9,.12);
+  d.orbs.push({x:startX,y:startY,from:startY,goal,speed:gap/lifetime,lifetime,t:0,
+   curve:(k%2?1:-1)*(big?.056:.113)*min(1,lifetime),big,hp:big?3:1,flash:0,col:big?'#a527f4':offset>0?'#abef10':'#ff158e'})
  }
  d.cast=.35;
  d.next=d.storm?1.52:2.1;
  tone(big?224:462,big?57:147,.32,.115,'triangle');
  burstNoise(1700,290,.24,.14)
 }
+// Limit only the visible sled, independent of screen shape and input device.
+function flightBounds(){
+ const s=sleighScale();
+ return {mx:158*s/W,my:105*s/H}
+}
 function duelInput(x,y){
  if(!duel||duel.outcome||mode!=='play')return;
- duel.goal={x:clamp(x,.078,.235),y:clamp(y,.19,.91)}
+ const {mx,my}=flightBounds();
+ duel.goal={x:clamp(x,mx,1-mx),y:clamp(y,my,1-my)}
 }
 function trackPointer(e){
  if(!duel||mode!=='play'||!e.isPrimary)return;
@@ -83,7 +135,8 @@ function trackPointer(e){
   duel.drag={x,y,sx:duel.x,sy:duel.y};
  }else if(duel.drag&&canvas.hasPointerCapture(e.pointerId)){
   const r=duel.drag;
-  duelInput(r.sx+x-r.x,r.sy+(y-r.y)*1.45)
+  duelInput(r.sx+(x-r.x)*1.45,r.sy+(y-r.y)*1.45);
+  duel.drag={x,y,sx:duel.goal.x,sy:duel.goal.y}
  }
 }
 canvas.addEventListener('pointermove',trackPointer);
@@ -97,15 +150,55 @@ document.addEventListener('keyup',e=>arrows.delete(e.code));
 window.addEventListener('blur',()=>arrows.clear());
 function fly(d,dt){
  const key=(a,b)=>Number(arrows.has(a)||arrows.has(b));
- const vx=d.goal?clamp((d.goal.x-d.x)*14,-.47,.47):.41*(key('ArrowRight','KeyD')-key('ArrowLeft','KeyA'));
+ const vx=d.goal?clamp((d.goal.x-d.x)*14,-1.16,1.16):.65*(key('ArrowRight','KeyD')-key('ArrowLeft','KeyA'));
  const vy=d.goal?clamp((d.goal.y-d.y)*16,-1.45,1.45):.87*(key('ArrowDown','KeyS')-key('ArrowUp','KeyW'));
  d.dx=mix(d.dx,vx,1-Math.exp(-dt*29));d.dy=mix(d.dy,vy,1-Math.exp(-dt*29));
- d.x=clamp(d.x+d.dx*dt,.078,.235);d.y=clamp(d.y+d.dy*dt,.19,.91)
+ const {mx,my}=flightBounds();
+ d.x=clamp(d.x+d.dx*dt,mx,1-mx);d.y=clamp(d.y+d.dy*dt,my,1-my)
 }
 function runDuel(dt){
  // Fixed upper bound prevents tunnelling through ornaments on a slow frame.
  while(dt>0&&mode==='play'){
   const step=min(1/120,dt);fightStep(step);dt-=step
+ }
+}
+function hitBoss(d,dir,x,y){
+ d.hp--;d.hit=.093;d.hitSide=dir;
+ shatter(x,y,yellow,d.power==='laser'?4:9);
+ if(d.power!=='laser')tone(174,96,.115,.118,'triangle');
+ if(!d.hp){resolveDuel('win');return}
+ if(!d.storm&&d.hp<=bossHP/4){
+  d.storm=true;d.phaseTime=0;d.next=max(1,d.next);
+  fightTrack('krampus-finale');boom();shake=.77
+ }
+}
+// The same two ellipses determine parcel hits and the end of the laser.
+const bossShapes=[[-32,-196,307,275],[-56,197,388,230]];
+function bossEdge(d,y,dir){
+ const s=bossScale(),dy=(y-d.by)*H/s;
+ let edge=Infinity;
+ for(const [x0,y0,rx,ry] of bossShapes){
+  const q=1-((dy-y0)/ry)**2;
+  if(q>=0)edge=min(edge,dir*x0-rx*Math.sqrt(q))
+ }
+ return d.bx+dir*edge*s/W
+}
+function fireBeam(d,dt,size){
+ const dir=d.facing,edge=bossEdge(d,d.y,dir);
+ const aligned=Number.isFinite(edge);
+ d.beamEnd=aligned?d.x+dir*max(0,(edge-d.x)*dir):dir>0?1:0;
+ // A continuous beam clears ornaments up to its first contact with the boss.
+ for(const o of d.orbs){
+  const r=(o.big?62:39)*size;
+  if(o.hp&&abs(o.y-d.y)*H<r&&(o.x-d.x)*W*dir>=-r&&(o.x-d.beamEnd)*W*dir<=r){
+   o.hp=0;shatter(o.x,o.y,o.col,14)
+  }
+ }
+ d.beamTick-=dt;
+ if(d.beamTick<=0){
+  d.beamTick+=1/16;
+  tone(245,125,.09,.105,'triangle');
+  if(aligned)hitBoss(d,dir,d.beamEnd,d.y)
  }
 }
 function fightStep(dt){
@@ -129,25 +222,38 @@ function fightStep(dt){
  const bs=bossScale(),ps=sleighScale(),size=min(W/1500,H/900);
  const drift=min(.12,.32-bs*475/H,bs*230/H);
  d.bx=.806+.015*sin(d.run*1.41);
+ // Leave a dead band wider than Krampus's idle drift to avoid flickering.
+ if((d.x-d.bx)*d.facing>.018)d.facing*=-1;
  const orbit=d.run*clamp(2*W/H,.73,1);
  d.by=.545+(.065+drift)*(.74*sin(orbit*1.47)+.26*sin(orbit*2.66));
+ updatePickup(d,dt);
  d.firing-=dt;d.next-=dt;
  if(d.firing<=0){
   d.firing+=shotInterval;
-  d.shots.push({x:d.x+142*ps/W,y:d.y,line:d.y,design:d.count++%6,t:0});
-  tone(370,132,.097,.046,'triangle');burstNoise(3350,760,.093,.092)
+  if(d.power!=='laser'){
+   const design=d.count++%6;
+   for(const spread of (d.power==='triple'?[-1,0,1]:[0])){
+    d.shots.push({x:d.x+d.facing*142*ps/W,y:d.y,line:d.y,dir:d.facing,spread,design,t:0})
+   }
+   tone(370,132,.097,.046,'triangle');burstNoise(3350,760,.093,.092)
+  }
  }
  if(d.next<=0)fireVolley();
  for(const o of d.orbs){
   o.t+=dt;o.x-=o.speed*dt;o.flash=max(0,o.flash-dt);
   const u=o.t/o.lifetime;
-  o.y=mix(o.from,o.goal,u)+o.curve*4*u*(1-u)
+  // Continue along the tangent beyond the locked target, even on vertical shots.
+  o.y=mix(o.from,o.goal,u)+o.curve*4*min(u,1)*(1-u)
+ }
+ if(d.power==='laser'){
+  fireBeam(d,dt,size);
+  if(d.outcome)return
  }
  for(const g of d.shots){
-  g.t+=dt;g.x+=dt*.86;
+  g.t+=dt;g.x+=dt*.86*g.dir;
   // Santa throws just over the antlers. Aim and collision use the same path.
   const u=min(1,g.t*.86*W/(456*ps));
-  g.y=g.line-(124*sin(PI*u)-22*(1-u))*ps/H;
+  g.y=g.line+g.spread*.111*smooth(g.t/.38)-(min(124,g.line*H/ps-32)*sin(PI*u)-22*(1-u))*ps/H;
   for(const o of d.orbs){
    if(o.hp<=0||Math.hypot((o.x-g.x)*W,(o.y-g.y)*H)>(o.big?65:41)*size)continue;
    o.hp--;o.flash=.088;g.spent=true;
@@ -158,27 +264,23 @@ function fightStep(dt){
   }
   if(g.spent)continue;
   const dx=(g.x-d.bx)*W/bs,dy=(g.y-d.by)*H/bs;
-  const body=((dx+32)/307)**2+((dy+196)/275)**2<1;
-  const tree=((dx+56)/388)**2+((dy-197)/230)**2<1;
-  if(!body&&!tree)continue;
-  d.hp--;d.hit=.093;g.spent=true;
-  shatter(g.x,g.y,yellow,9);
-  tone(174,96,.115,.118,'triangle');
-  if(!d.hp){resolveDuel('win');return}
-  if(!d.storm&&d.hp<=bossHP/4){
-   d.storm=true;d.phaseTime=0;d.next=max(1,d.next);
-   fightTrack('krampus-finale');boom();shake=.77
-  }
+  if(!bossShapes.some(([x,y,rx,ry])=>((dx-x)/rx)**2+((dy-y)/ry)**2<1))continue;
+  g.spent=true;hitBoss(d,g.dir,g.x,g.y);
+  if(d.outcome)return
  }
- d.shots=d.shots.filter(g=>!g.spent&&g.x<1.05);
+ d.shots=d.shots.filter(g=>!g.spent&&g.x>-.05&&g.x<1.05);
  for(const o of d.orbs){
-  if(!o.hp||d.inv>0)continue;
+  if(!o.hp)continue;
   const dx=(o.x-d.x)*W,dy=(o.y-d.y)*H,rad=(o.big?44:22)*size;
+  if(d.power==='shield'&&Math.hypot(dx,dy)<172*ps+rad){
+   o.hp=0;shatter(o.x,o.y,'#04dfff',16);tone(720,440,.17,.13);continue
+  }
+  if(d.inv>0)continue;
   if((dx/(108*ps+rad))**2+(dy/(57*ps+rad))**2>1)continue;
   o.hp=0;d.lives--;d.inv=1.62;shake=1;boom();shatter(o.x,o.y,red,32);
   if(!d.lives){resolveDuel('loss');return}
  }
- d.orbs=d.orbs.filter(o=>o.hp>0&&o.x>-.11)
+ d.orbs=d.orbs.filter(o=>o.hp>0&&o.x>-.11&&o.x<1.11&&o.t<o.lifetime+1.6)
 }
 
 // Cache transparent strips separately so each can scroll at its own speed.
@@ -332,7 +434,7 @@ function drawKrampus(d,entry){
  const tilt=spin-(1-entry)*.68;
  const ax=d.bx*W+(1-entry)*W*.59,ay=d.by*H+(1-entry)*H*.08+scale*(k*k*1140-330*k);
  local(ax,ay,k*3.1,scale);
- if(d.hit>0){c.translate(d.hit*118,0)}
+ if(d.hit>0){c.translate(d.hit*118*d.hitSide,0)}
  local(0,124,tilt+.046*cast);
  for(let i=-1;i<2;i++)fire(-70+i*34,320,3.8+.51*i,t*28+i*3,PI+.08*i);
  c.drawImage(krampus,156,673,946,563,-473,-226,946,563);
@@ -360,7 +462,7 @@ function drawKrampus(d,entry){
   if(windup>.58)word('!',-396,-387,103,yellow,ink,13)
  }
  done();
- if(d.hit>0)spark(-312,-30,65*d.hit/.093,yellow);
+ if(d.hit>0)spark(-312*d.hitSide,-30,65*d.hit/.093,yellow);
  if(dying){
   for(let i=0;i<5;i++){
    const u=clamp(k*2.1-.24*i,0,1);
@@ -371,18 +473,70 @@ function drawKrampus(d,entry){
  }
  done()
 }
+function powerBadge(kind,x,y,s,t){
+ const color=upgrades[kind].color;
+ local(x,y,0,s);
+ const p=[-28,-48,28,-48,56,0,28,48,-28,48,-56,0];
+ poly(p,color,ink,14);poly(p,null,white,6);
+ poly([-42,-6,-22,-39,22,-39,34,-18], '#ffffff44');
+ if(kind==='heal'){
+  path('M0 29 C-68 -11 -21 -45 0 -18 C21 -45 68 -11 0 29Z',white,ink,5);
+  rect(-5,-16,10,29,red);rect(-15,-6,30,10,red)
+ }else if(kind==='shield'){
+  path('M0 -33 Q11 -24 29 -23 Q31 17 0 33 Q-31 17 -29 -23 Q-11 -24 0 -33Z',white,ink,6);
+  path('M0 -21 Q9 -15 19 -15 Q19 9 0 21Z','#1381e4')
+ }else if(kind==='laser'){
+  local(0,0,-.6);
+  poly([-30,-8,19,-8,19,8,-30,8],yellow,ink,5);
+  poly([-27,0,20,0],null,white,5);
+  burst(20,0,21,23,7,yellow,ink,4);spark(20,0,12);done()
+ }else word('×3',-1,4,58,white,ink,7,72);
+ spark(-29,-36,10+6*sin(8*t));spark(33,32,8+4*cos(8*t));
+ done()
+}
+function drawPickup(d,size){
+ const p=d.pickup;
+ if(p){
+  const x=p.x*W,y=p.y*H,color=upgrades[p.kind].color;
+  for(let i=1;i<=5;i++){
+   const offset=i*23*size;
+   spark(x-p.dir*offset,y+sin(p.age*8+i*2)*18*size,(13-i*1.6)*size,i%2?white:color)
+  }
+  powerBadge(p.kind,x,y,size*(1.03+.06*sin(p.age*7)),p.age)
+ }
+}
+function drawPower(d,size){
+ if(d.power==='laser'){
+  const x=d.x*W,y=d.y*H,end=d.beamEnd*W;
+  const start=x+d.facing*min(abs(end-x),130*sleighScale());
+  const pulse=sin(d.time*36);
+  for(const [w,color] of [[48,'#ff440052'],[29,'#fd3100'],[18,yellow],[8,white]]){
+   poly([start,y,end,y],null,color,(w+pulse*3)*size)
+  }
+  spark(start,y,26*size,yellow);spark(end,y,(39+5*pulse)*size)
+ }
+ if(d.power==='shield'){
+  const r=172*sleighScale();
+  local(d.x*W,d.y*H,d.time*1.6,r/100);
+  oval(0,0,100,100,'#03faff27','#0ceaff',9);
+  oval(0,0,100,100,null,white,3);
+  for(let i=0;i<6;i++){spark(100,0,12);c.rotate(PI/3)}
+  done()
+ }
+}
 function drawRoundObjects(d){
  const size=min(W/1500,H/900);
+ drawPickup(d,size);
  for(const o of d.orbs){
   const x=o.x*W,y=o.y*H,r=size*(o.big?49:24);
-  const slope=(o.goal-o.from+4*o.curve*(1-2*o.t/o.lifetime))/o.lifetime;
+  const slope=(o.goal-o.from+4*o.curve*(1-2*min(1,o.t/o.lifetime)))/o.lifetime;
   local(x,y,Math.atan2(-slope*H,o.speed*W),r/28);
   poly([0,-19,109,0,8,19],'#ff1283');poly([0,-9,91,0,0,8],'#ffb5fd');
   done();
   bauble(x,y,r,o.col,.48+.34*sin(o.t*7),o.big,o.hp,o.flash)
  }
  for(const g of d.shots){
-  local(g.x*W,g.y*H,0,size*.9);
+  local(g.x*W,g.y*H,0,g.dir*size*.9,size*.9);
   poly([-18,-18,-99,-8,-76,0,-106,12,-14,18],'#ff5000');
   poly([-19,-12,-72,0,-16,11],yellow);
   poly([-17,-7,-51,0,-16,5],white);
@@ -414,10 +568,20 @@ function drawBattleHUD(d){
  for(let i=1;i<16;i++)rect(-bw/2+46*s+bar*i/16,-16*s,2*s,34*s,'#13072755');
  local(-bw/2,-2*s,0,s);
  oval(0,0,52,52,ink,white,4);c.clip();c.drawImage(krampus,424,23,409,372,-65,-52,128,113);done();
- word('KRAMPUS',0,1,39*s,white,ink,7*s);done()
+ word('KRAMPUS',0,1,39*s,white,ink,7*s);
+ if(d.power){
+  const power=upgrades[d.power],timed=d.power!=='heal';
+  local(0,67*s,0,s);
+  rect(-149,-26,298,58,ink,white,3,20);
+  if(timed)rect(-119,18,238*d.powerLeft/power.duration,7,power.color,null,0,3);
+  word(power.label+(timed?'  '+Math.ceil(d.powerLeft)+' s':''),9,timed?-3:4,36,white,null,0,225);
+  powerBadge(d.power,-141,1,.61,d.time);done()
+ }
+ done()
 }
 function drawDuel(){
  const d=duel,u=d.time/entrance,fade=smooth(u*1.72),entry=smooth((u-.24)*1.62);
+ $('controls').classList.toggle('over-sled',mode==='play'&&!d.outcome&&d.x>.67&&d.y<.235);
  if(u<1){
   background(dist,clock);
   drawNight(d,fade);
@@ -425,16 +589,22 @@ function drawDuel(){
   for(const h of houses)drawHouse(h);
   done()
  }else drawNight(d,1);
- local(shake*rand(-9,9),shake*rand(-9,9));
+ const shakeX=shake*rand(-9,9),shakeY=shake*rand(-9,9);
+ local(shakeX,shakeY);
  drawKrampus(d,entry);
+ done();
+ if(u>=1)drawBattleHUD(d);
+ local(shakeX,shakeY);
+ drawPower(d,min(W/1500,H/900));
  const ps=sleighScale(),f=smooth(u*1.88);
  const px=mix(handX-143*playerScale,d.x*W,f);
  const py=mix(playerY+bob(),d.y*H,f);
  const fall=d.outcome==='loss'?d.outro:0;
- local(px,py+H*fall*fall*.58,clamp(d.dy*.094,-.12,.12)+fall*.68);
+ local(px,py+H*fall*fall*.58,clamp(d.dy*.094,-.12,.12)*d.facing+fall*.68,d.facing,1);
  if(d.inv>0&&!fall)c.globalAlpha=.68+.28*cos(clock*23);
- const age=d.run?d.run%shotInterval*.46/shotInterval:Infinity;
- flight(0,0,mix(playerScale,ps,f),clock,age,false,'smash',Math.floor(d.run/shotInterval)%6,d.storm);
+ const beam=d.power==='laser';
+ const age=beam?releaseTime:d.run?d.run%shotInterval*.46/shotInterval:Infinity;
+ flight(0,0,mix(playerScale,ps,f),clock,age,beam,'smash',d.count%6,d.storm);
  if(d.inv>0&&!fall)oval(0,0,157*ps,92*ps,'#7cfcff40',white,4);
  done();
  drawRoundObjects(d);done();
@@ -446,7 +616,7 @@ function drawDuel(){
    burst(0,0,396,141,20,yellow,ink,7);
    word('BOSS-ALARM!',0,5,85,ink,null);done()
   }
- }else drawBattleHUD(d);
+ }
  if((u>.33&&d.run<3.6)&&!d.outcome){
   local(W*.5,H*.861,-.033,min(W/970,H/830));
   c.globalAlpha=clamp(3.6-d.run,0,1);
@@ -455,6 +625,11 @@ function drawDuel(){
  }
  if(d.storm&&d.phaseTime<1.24&&!d.outcome){
   local(.49*W,H*.82,-.09,min(W/980,H/900));word('RIESENKUGELN! 3 TREFFER!',0,0,61,yellow);done()
+ }
+ if(d.pickup&&d.run<6.2){
+  local(W*.5,H*.89,-.035,min(W/1060,H/900));
+  c.globalAlpha=clamp((6.2-d.run)*2,0,1);
+  word('Sechsecke mit dem Schlitten einsammeln!',0,0,43,yellow);done()
  }
  if(d.outcome&&mode!=='end'){
   local(W/2,H*.43,-.09,min(W/930,H/840)*smooth(d.outro*4));
