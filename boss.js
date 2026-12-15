@@ -2,7 +2,8 @@
 const krampus=new Image();
 krampus.src='assets/krampus.png';
 const bossHP=444,entrance=8*60/140,shotInterval=30/140;
-const laserWarmup=1.05;
+// Final "HA" onset in the stereo recording, measured from playback start.
+const laserWarmup=1.22;
 const upgrades={
  heal:{label:'VOLLE HERZEN!',color:'#ff3158',duration:1.35},
  laser:{label:'LASER',color:'#0088fe',duration:5},
@@ -12,24 +13,50 @@ const upgrades={
 let duel=null;
 // Decode ahead of the fight. Local file previews can play the same clips
 // through media elements when the browser disallows file:// fetches.
-const battleClips={laugh:{level:1},win:{level:.68},loss:{level:.68}};
+const battleClips={
+ hit:{url:'assets/hit.wav',level:.30},
+ laugh:{url:'assets/krampus-laugh.mp3',level:1},
+ win:{url:'assets/krampus-win.mp3',level:.68},
+ loss:{url:'assets/krampus-loss.mp3',level:.68},
+ laser:{url:'assets/santa-laser.wav',level:1,duration:1.846}
+};
 function preloadBattleClips(){
- for(const [name,clip] of Object.entries(battleClips)){
-  clip.url='assets/krampus-'+name+'.mp3';
-  if(location.protocol!=='file:'){
+ for(const clip of Object.values(battleClips)){
+  if(location.protocol==='file:')clip.player=new Audio(clip.url);
+  else{
    fetch(clip.url).then(r=>r.arrayBuffer()).then(data=>audio.decodeAudioData(data))
-    .then(b=>clip.buffer=b).catch(()=>{})
+    .then(b=>{clip.buffer=b;clip.duration=b.duration}).catch(()=>{clip.player=new Audio(clip.url)})
   }
+ }
+}
+// Separate voices let simultaneous gifts and the finishing hit play out.
+// The 39 ms sample fits between laser ticks (62.5 ms).
+function playBossHit(beam){
+ if(!audio||muted)return;
+ const clip=battleClips.hit;
+ const level=beam?.17:clip.level;
+ if(clip.buffer){
+  const src=audio.createBufferSource(),gain=audio.createGain();
+  src.buffer=clip.buffer;gain.gain.value=level;
+  src.connect(gain);gain.connect(effects);
+  // Spread hits arriving on the same frame without delaying later laser ticks.
+  const now=audio.currentTime,at=clamp(clip.next||0,now,now+.03);
+  src.start(at);clip.next=at+.012
+ }else{
+  const pool=clip.pool??=[clip.player??new Audio(clip.url)];
+  if(pool.length<3&&!pool.some(p=>p.paused))pool.push(new Audio(clip.url));
+  const player=pool.find(p=>p.paused)||pool[0];
+  player.volume=level;player.currentTime=0;player.play().catch(()=>{})
  }
 }
 function playClip(name,offset=0){
  if(!audio||muted)return;
  const clip=battleClips[name];
- clip.player?.pause();clip.voice?.stop();
+ stopClip(clip);
+ if(clip.duration&&offset>=clip.duration)return;
  if(clip.buffer){
-  if(offset>=clip.buffer.duration)return;
   const src=audio.createBufferSource(),gain=audio.createGain();
-  src.buffer=clip.buffer;gain.gain.value=clip.level;
+  src.buffer=clip.buffer;gain.gain.value=clip.level;clip.gain=gain.gain;
   src.connect(gain);gain.connect(effects);
   clip.voice=src;src.start(0,offset)
  }else{
@@ -37,12 +64,30 @@ function playClip(name,offset=0){
   player.muted=false;player.volume=clip.level;player.currentTime=offset;player.play().catch(()=>{})
  }
 }
+function stopClip(clip){
+ clip.player?.pause();clip.voice?.stop();clip.voice=null;clip.gain=null
+}
 function stopBattleClips(){
- for(const clip of Object.values(battleClips)){
-  clip.player?.pause();clip.voice?.stop();clip.voice=null
+ for(const p of battleClips.hit.pool||[])p.pause();
+ for(const clip of Object.values(battleClips))stopClip(clip)
+}
+function laserAge(d){
+ return laserWarmup-d.charge+upgrades.laser.duration-d.powerLeft
+}
+function mixBattleVoices(d){
+ // Let the last syllable cut through even when a bauble hits mid-charge.
+ const duck=d.power==='laser'?smooth((battleClips.laser.duration+.16-laserAge(d))/.24):0;
+ const volume=mix(d.taunt>0?.34:.67,.26,duck);
+ if(abs(song.volume-volume)>.01)song.volume=volume;
+ const laugh=battleClips.laugh,level=mix(1,.21,duck);
+ if(abs(laugh.level-level)>.01){
+  laugh.level=level;
+  if(laugh.player)laugh.player.volume=level;
+  if(laugh.gain)laugh.gain.setTargetAtTime(level,audio.currentTime,.009)
  }
 }
 function resumeBattleClips(d){
+ if(d.power==='laser')playClip('laser',laserAge(d));
  if(d.taunt>0)playClip('laugh',1.32-d.taunt);
  if(d.outcome)playClip(d.outcome,d.outro)
 }
@@ -76,12 +121,13 @@ function duelMessage(){
 function resolveDuel(result){
  const d=duel;
  if(d.outcome)return;
- callSource?.stop();d.charge=0;
+ stopClip(battleClips.laser);d.charge=0;
  d.outcome=result;d.shots.length=d.orbs.length=0;d.power=d.pickup=null;song.pause();arrows.clear();
+ mixBattleVoices(d);
  if(result==='win'){
   score=d.base*10;
   shatter(d.bx,d.by,yellow,98);shake=1;
-  d.taunt=0;stopBattleClips()
+  d.taunt=0;stopClip(battleClips.laugh)
  }else{
   shatter(d.x,d.y,red,45)
  }
@@ -112,15 +158,20 @@ function releasePickup(d){
 function updatePickup(d,dt,realDt=dt){
  // Wind-up is separate from the full five seconds of active beam.
  if(d.charge>0){
-  d.charge=max(0,d.charge-realDt);
+  d.chargeElapsed+=realDt;
+  const {player,voice}=battleClips.laser;
+  // Local media playback can start a few frames late, especially after a seek.
+  // Follow its clock, but never let a stalled or blocked clip hold up the game.
+  const sync=player&&!voice&&!muted&&!player.paused&&!player.seeking&&
+   abs(player.currentTime-d.chargeElapsed)<.18;
+  const elapsed=sync?player.currentTime:d.chargeElapsed;
+  d.charge=clamp(laserWarmup-elapsed,0,d.charge);
   if(!d.charge){
    shake=max(shake,.61);
-   burstNoise(4800,260,.46,.39);tone(168,55,.49,.33,'triangle')
+   burstNoise(3800,260,.42,.24);tone(168,55,.49,.29,'triangle')
   }
  }else d.powerLeft=max(0,d.powerLeft-dt);
  if(!d.powerLeft)d.power=null;
- const volume=d.power==='laser'&&d.powerLeft>=3.7?.26:d.taunt>0?.34:.67;
- if(abs(song.volume-volume)>.01)song.volume=volume;
  const p=d.pickup;
  if(!p){
   d.pickupDelay-=dt;
@@ -137,7 +188,7 @@ function updatePickup(d,dt,realDt=dt){
   if(p.kind==='heal')d.lives=3;
   shatter(p.x,p.y,upgrades[p.kind].color,22);
   if(p.kind==='laser'){
-   d.charge=laserWarmup;song.volume=.26;laserCall();
+   d.charge=laserWarmup;d.chargeElapsed=0;playClip('laser');
   }else [523,659,784,1047].forEach((f,i)=>tone(f,f,.23,.14,'triangle',i*.053));
   d.pickup=null;d.pickupDelay=rand(7.5,9.5)
  }else if(p.x<-.06||p.x>1.06){
@@ -209,11 +260,11 @@ function runDuel(dt){
   const step=min(1/120,dt);fightStep(step);dt-=step
  }
 }
-function hitBoss(d,dir,x,y){
+function hitBoss(d,dir,x,y,beam=false){
  d.hp--;d.hit=.16;d.hitSide=dir;
  if(!d.blink)d.blink=.32;
- shatter(x,y,yellow,d.power==='laser'?4:9);
- if(d.power!=='laser')tone(174,96,.115,.118,'triangle');
+ shatter(x,y,yellow,beam?4:9);
+ playBossHit(beam);
  if(!d.hp){resolveDuel('win');return}
  if(!d.storm&&d.hp<=bossHP/4){
   d.storm=true;d.phaseTime=0;d.next=max(1,d.next);
@@ -245,8 +296,8 @@ function fireBeam(d,dt,size){
  d.beamTick-=dt;
  if(d.beamTick<=0){
   d.beamTick+=1/16;
-  tone(245,125,.09,.105,'triangle');
-  if(aligned)hitBoss(d,dir,d.beamEnd,d.y)
+  tone(245,125,.09,.055,'triangle');
+  if(aligned)hitBoss(d,dir,d.beamEnd,d.y,true)
  }
 }
 function fightStep(realDt){
@@ -280,6 +331,7 @@ function fightStep(realDt){
  const orbit=d.run*clamp(2*W/H,.73,1);
  d.by=.545+(.065+drift)*(.74*sin(orbit*1.47)+.26*sin(orbit*2.66));
  updatePickup(d,dt,realDt);
+ mixBattleVoices(d);
  d.firing-=dt;d.next-=dt;
  if(d.firing<=0){
   d.firing+=shotInterval;

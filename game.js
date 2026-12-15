@@ -136,48 +136,35 @@ song.addEventListener('ended',()=>{
   song.currentTime=15;song.play().catch(()=>{})
  }
 });
-// Santa's laugh and laser call share one voice. Air and voiced pulses pass
-// through the same formant filters, with a different vowel for each syllable.
-function santaVoice(call=false){
- const sr=audio.sampleRate,buffer=audio.createBuffer(1,Math.ceil(sr*(call?2.36:1.52)),sr);
+// Three pitched "ho" syllables. A burst of air excites the same vowel
+// resonances as the glottal pulses, then the vowel closes towards an "oo".
+function santaLaugh(){
+ const sr=audio.sampleRate,buffer=audio.createBuffer(1,Math.ceil(sr*1.52),sr);
  const out=buffer.getChannelData(0),rng=seeded(254);
- const vowels={
-  o:[[540,94,1],[925,110,.63],[2460,180,.12],[3330,240,.044]],
-  a:[[805,110,1],[1280,135,1.08],[2510,190,.61],[3400,240,.28]],
-  e:[[445,85,.84],[1930,120,1.23],[2570,165,.68],[3450,240,.23]],
-  m:[[245,75,.93],[1060,125,.09],[2170,210,.047],[3410,260,.01]]
- };
- // The last open vowel lands on the beam's release.
- const notes=call?[[0,.24,137,'ka'],[.205,.265,154,'me'],[.455,.29,173,'ha'],
-  [.71,.28,185,'me'],[.965,.99,209,'haa']]:[[0,.38,145],[.337,.335,178],[.63,.65,207]];
- for(const [offset,duration,pitch,syllable='ho'] of notes){
-  const filters=vowels[syllable[1]],nasal=syllable[0]==='m',last=syllable==='haa';
+ for(const [offset,duration,pitch] of [[0,.38,145],[.337,.335,178],[.63,.65,207]]){
+  const filters=[[540,94,1],[925,110,.63],[2460,180,.12],[3330,240,.044]];
   const state=filters.map(()=>[0,0]);
   let phase=0;
   for(let i=0;i<duration*sr;i++){
    const t=i/sr,u=t/duration;
-   const f=pitch*(call?.91+.14*sin(PI*min(1,u*1.7))+.022*sin(41*t)-(last?.28*u:0):.71+.39*sin(PI*min(1,u*2.15))-.27*u+.026*sin(42*t));
+   const f=pitch*(.71+.39*sin(PI*min(1,u*2.15))-.27*u+.026*sin(42*t));
    phase=(phase+f/sr)%1;
-   const voice=nasal?1:clamp((t-(last?.074:call?.05:.038))*52,0,1);
-   const pulse=call?(phase<.66?sin(phase*PI/.66)*(.65+phase):0)-(phase>.63&&phase<.72?.42:0):phase<.61?sin(2*PI*phase/.61):0;
-   const breath=rng()-.5,open=nasal?smooth((t-.058)/.038):1;
-   const src=pulse*voice+breath*(call?(1-voice)*1.8+(last?.07:.025):1.08-voice);
+   const voice=clamp((t-.038)*52,0,1);
+   const pulse=phase<.61?sin(2*PI*phase/.61):0;
+   const src=pulse*voice+(rng()-.5)*(1.08-voice);
    let sample=0;
    for(let j=0;j<filters.length;j++){
     const [freq,width,amp]=filters[j],r=Math.exp(-PI*width/sr);
-    const formant=call?mix(vowels.m[j][0],freq,open):freq*(1-.28*u*u);
-    const omega=2*PI*formant/sr;
+    const omega=2*PI*freq*(1-.28*u*u)/sr;
     const v=2*r*cos(omega)*state[j][0]-r*r*state[j][1]+src*(1-r)*sin(omega);
-    state[j][1]=state[j][0];state[j][0]=v;sample+=(call?mix(vowels.m[j][2],amp,open):amp)*v
+    state[j][1]=state[j][0];state[j][0]=v;sample+=amp*v
    }
-   if(syllable==='ka'&&t<.046)sample+=breath*(t<.017?.67:.12)*(1-t/.046);
-   const env=call?min(1,t/.006)*(1-u**(last?6:5))*(last?1.38:1):min(1,t/.024)*(1-u**2)**2;
-   out[Math.round(offset*sr)+i]+=sample*env
+   out[Math.round(offset*sr)+i]+=sample*min(1,t/.024)*(1-u**2)**2
   }
  }
  let top=0;
  for(let i=0;i<out.length;i++){
-  if(i>=Math.round(sr*.129))out[i]+=(call?.12:.19)*out[i-Math.round(sr*.129)];
+  if(i>=Math.round(sr*.129))out[i]+=.19*out[i-Math.round(sr*.129)];
   top=max(top,abs(out[i]))
  }
  for(let i=0;i<out.length;i++)out[i]=.53*Math.tanh(2.4*out[i]/top);
@@ -185,19 +172,10 @@ function santaVoice(call=false){
 }
 function playLaugh(offset=0){
  if(!audio||offset>=1.52)return;
- laughBuffer??=santaVoice();
+ laughBuffer??=santaLaugh();
  laughSource=audio.createBufferSource();
  laughSource.buffer=laughBuffer;laughSource.connect(effects);
  laughSource.start(0,offset)
-}
-let callBuffer,callSource;
-function laserCall(offset=0){
- if(!audio||offset>=2.36)return;
- callBuffer??=santaVoice(true);
- callSource?.stop();
- callSource=audio.createBufferSource();
- callSource.buffer=callBuffer;callSource.connect(effects);
- callSource.start(0,offset)
 }
 function tone(f,to,d,vol,kind='sine',delay=0){
  if(!audio||muted)return;
@@ -297,8 +275,7 @@ function start(){
  if(mode==='pause'){
   setMode('play');music();
   if(duel)resumeBattleClips(duel);
-  if(duel?.power==='laser')laserCall(laserWarmup-duel.charge+upgrades.laser.duration-duel.powerLeft);
-  else if(!duel&&raging())playLaugh(rageTime-rageLeft());
+  else if(raging())playLaugh(rageTime-rageLeft());
   last=performance.now();return
  }
  if(duel){stopBattleClips();song.loop=false;song.src='assets/sleigh-bounce.mp3';duel=null}
@@ -310,7 +287,7 @@ function start(){
  song.currentTime=0;music()
 }
 function pauseGame(){
- if(mode==='play'){song.pause();arrows.clear();laughSource?.stop();callSource?.stop();cueVoice?.stop();stopBattleClips();setMode('pause')}
+ if(mode==='play'){song.pause();arrows.clear();laughSource?.stop();cueVoice?.stop();stopBattleClips();setMode('pause')}
  else if(mode==='pause')start()
 }
 function end(){
